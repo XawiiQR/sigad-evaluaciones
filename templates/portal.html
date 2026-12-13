@@ -50,6 +50,21 @@
 <span>20 preguntas · 30 min previstos</span><a href="/admin/respuestas?stage={{stage}}">Ver respuestas · {{pair|sum(attribute='done')}} entregas</a>
 <form action="/stage/{{stage}}" method="post">{{token()}}<button name="enabled" value="{{0 if opened else 1}}">{{'Cerrar' if opened else 'Abrir'}} {{stage}}</button></form></section>
 {% endfor %}<nav><a href="/admin/respuestas">Base de datos</a><a href="/vista/a">Ver forma A</a><a href="/vista/b">Ver forma B</a><a href="/admin?tab=personas#documentos">Participantes</a></nav>
+{% for message in get_flashed_messages() %}<p role="status">{{message}}</p>{% endfor %}
+<section>
+<h2>Ensayo del administrador</h2>
+<p>Abre el <a href="/pretest">pretest</a> y después el <a href="/postest">postest</a> en este navegador. Al final de cada uno escribe <strong>00000000</strong> con tu sesión de administrador abierta.</p>
+<p>El ensayo aparece como <a href="/admin/respuestas?alias=PRUEBA">PRUEBA</a> en la base de datos. Queda fuera de los 15 cupos, del contador de entregas y del CSV de resultados.</p>
+{% for person in people if person.alias=='PRUEBA' %}
+<p><strong>{{person.progress}}</strong></p>
+<details><summary>Borrar datos del ensayo</summary>
+<form action="/admin/borrar-ensayo" method="post">{{token()}}
+<p>Se eliminarán de forma permanente las entregas, respuestas, notas y registros de PRUEBA. Se conservarán los demás participantes, las preguntas y los archivos CSV.</p>
+<label><input type="checkbox" name="confirm" value="PRUEBA" required> Confirmo que quiero borrar el ensayo.</label>
+<button style="background:#a32626;color:white">Borrar solo PRUEBA</button>
+</form></details>
+{% else %}<p>Sin ensayos guardados.</p>{% endfor %}
+</section>
 {% elif mode=='admin' %}
 <div class="row"><h1>Panel del estudio</h1><a class="export" href="/export">↓ Exportar respuestas</a></div>
 <div class="grid">{% for title,value in [('Cupo',15),('Registrados',people|selectattr('linked')|list|length),('Pretests entregados',people|selectattr('tested')|list|length),('Con grupo',people|selectattr('study_group')|list|length)] %}<section><small>{{title}}</small><strong>{{value}}</strong></section>{% endfor %}</div>

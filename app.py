@@ -79,7 +79,7 @@ def admin():
         return render_template("portal.html",mode="login")
     with database() as d:
         exams=d.execute("""select e.*, (select count(*) from sigad.questions q where q.evaluation_id=e.id) as total,
-        (select count(*) from sigad.sessions s where s.evaluation_id=e.id and submitted_at is not null) as done
+        (select count(*) from sigad.sessions s where s.evaluation_id=e.id and s.participant_id not in (select id from sigad.participants where alias='PRUEBA') and submitted_at is not null) as done
         from sigad.evaluations e order by array_position(array['perfil','pretest','postest','transferencia','guiado'],stage),form""").fetchall()
         people=d.execute("""select id,alias,study_group,test_order,active,consent_at,dni_hash is not null as linked,
           (select string_agg(s.evaluation_id||case when s.submitted_at is null then ' · en curso' else ' ✓' end, ' / ' order by started_at)
@@ -108,6 +108,34 @@ def assign():
         d.execute("update sigad.participants set study_group=%s,test_order=%s where id=%s",(group,order,p["id"]))
     flash("Asignación guardada.")
     return redirect("/admin?tab=seleccion#personas")
+
+def trial_digest():
+    return hashlib.sha256(b"sigad:ensayo:" + dni_local.token("00000000")).digest()
+
+
+@app.post("/admin/borrar-ensayo")
+@researcher
+def clear_trial():
+    if request.form.get("confirm") != "PRUEBA":
+        abort(400)
+    with database() as d:
+        d.execute("select pg_advisory_xact_lock(88142, 173)")
+        trial = d.execute("""select id from sigad.participants
+            where alias='PRUEBA' and dni_hash=%s for update""", (trial_digest(),)).fetchone()
+        if not trial:
+            flash("No hay un ensayo pendiente para esta clave.")
+            return redirect("/admin")
+        args = (trial["id"],)
+        d.execute("""delete from sigad.scores c using sigad.responses r, sigad.sessions s
+            where c.response_id=r.id and r.session_id=s.id and s.participant_id=%s""", args)
+        d.execute("""delete from sigad.responses r using sigad.sessions s
+            where r.session_id=s.id and s.participant_id=%s""", args)
+        d.execute("delete from sigad.sessions where participant_id=%s", args)
+        d.execute("delete from sigad.events where participant_id=%s", args)
+        d.execute("delete from sigad.participants where id=%s and alias='PRUEBA'", args)
+    flash("Ensayo eliminado. Puedes volver a probar con 00000000.")
+    return redirect("/admin")
+
 
 def parse_table(text):
     try:
@@ -207,7 +235,7 @@ def export():
         from sigad.sessions s join sigad.participants p on p.id=s.participant_id
         join sigad.questions q on q.evaluation_id=s.evaluation_id
         left join sigad.responses r on r.session_id=s.id and r.question_id=q.id
-        left join sigad.scores c on c.response_id=r.id where s.stage in ('pretest','postest') order by 1,2,3"""):
+        left join sigad.scores c on c.response_id=r.id where p.alias<>'PRUEBA' and s.stage in ('pretest','postest') order by 1,2,3"""):
             writer.writerow(["'"+v if isinstance(v,str) and v.lstrip().startswith(("=","+","-","@")) else v for v in row.values()])
     return Response("\ufeff"+out.getvalue(),mimetype="text/csv",headers={"Content-Disposition":"attachment; filename=sigad.csv"})
 
@@ -297,12 +325,18 @@ def assessment():
         number=request.form.get("dni","").strip()
         if not dni_local.valid(number):
             return {"error":"Escribe los ocho dígitos de tu DNI."},400
-        digest=dni_local.token(number)
+        trial = number == "00000000"
+        if trial and not session.get("admin"):
+            return {"error":"Este número está reservado para ensayos del administrador."},403
+        digest = trial_digest() if trial else dni_local.token(number)
         # Serialize first-time allocations and check again after waiting for the lock.
         d.execute("select pg_advisory_xact_lock(88142, 173)")
         person=d.execute("select id,test_order,active from sigad.participants where dni_hash=%s for update",(digest,)).fetchone()
-        if not person and stage=="pretest":
-            if d.execute("select count(*) n from sigad.participants where dni_hash is not null").fetchone()["n"]>=15:
+        if trial and not person and stage=="pretest":
+            person=d.execute("""insert into sigad.participants(alias,code_hash)
+                values ('PRUEBA',%s) returning id,test_order,active""",(secrets.token_bytes(32),)).fetchone()
+        elif not person and stage=="pretest":
+            if d.execute("select count(*) n from sigad.participants where dni_hash is not null and alias<>'PRUEBA'").fetchone()["n"]>=15:
                 return {"error":"Se alcanzó el cupo de 15 registros. Consulta al investigador."},409
             person=d.execute("""select id,test_order,active from sigad.participants p
                 where active and dni_hash is null and consent_at is null and study_group is null
