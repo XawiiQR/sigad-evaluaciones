@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: sigad-evaluaciones
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: python nube.py
+    healthCheckPath: /
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.10"
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: DATABASE_URL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: DNI_KEY_HEX
+        sync: false

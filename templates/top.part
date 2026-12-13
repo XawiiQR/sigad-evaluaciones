@@ -1,0 +1,33 @@
+<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SiGAD · Evaluaciones</title><link rel="stylesheet" href="/static/base.css">
+{% macro token() %}<input name="csrf_token" type="hidden" value="{{csrf_token()}}">{% endmacro %}
+{% macro logo() %}<b class="logo"><i></i>SiGAD</b>{% endmacro %}
+{% if mode in ['entry','login'] %}
+<body class="access"><div class="cover"><aside>{{logo()}}<div><small>CIENCIA DE LA COMPUTACIÓN &nbsp; / &nbsp; UNSA</small><h1>Investigar<br>con <em>datos.</em></h1>
+<p>Estudio de alfabetización en datos</p></div>
+<svg viewBox="0 0 500 200" aria-hidden="true">
+{% for j in range(10) %}<path d="M0 {{142+j*5}} C135 {{-30+j*12}} 220 {{240-j*6}} 334 {{100+j*6}} S465 {{40+j*8}} 500 {{18+j*6}}" stroke="#58e5bc" stroke-opacity="{{1-j*.076}}" fill="none" stroke-width="2"/>{% endfor %}
+{% for i in range(54) %}<circle cx="{{(i*73)%500}}" cy="{{(i*47)%147}}" r="{{2+i%3}}" fill="{{'#a6a8ff' if i%2 else '#79efd4'}}" opacity=".55"/>{% endfor %}</svg>
+<footer>Universidad Nacional de San Agustín de Arequipa</footer></aside>
+<div class="gate"><form method="post">{{token()}}{% if mode=='login' %}<small>ACCESO PRIVADO</small><h1>Panel del estudio</h1><p>Usa la clave temporal de la consola local.</p><label>Clave de administrador<input type="password" name="key" required></label>
+{% else %}<small>PORTAL DEL ESTUDIANTE</small><h1>Accede al estudio</h1><p>Ingresa el código que recibiste. Podrás retomar tus actividades con el mismo código.</p>
+<label>Código de participante<input name="code" type="password" required maxlength="32" placeholder="XXXX-XXXX-XXXX-XXXX" autocomplete="off"></label>{% endif %}
+{% if error %}<p role="alert">{{error}}</p>{% endif %}<button>Continuar &nbsp; →</button>
+{% if mode=='login' %}<a href="/">Volver al acceso de estudiantes</a>{% else %}<footer>No necesitas crear una cuenta.</footer>{% endif %}</form></div></div>
+{% else %}
+<header>{{logo()}}<form action="/" method="post">{{token()}}{{session.alias or 'Investigador'}} <button name="exit">Salir ↗</button></form></header>
+<main class="{{mode}}">
+{% for msg in get_flashed_messages() %}<p role="status">{{msg}}</p>{% endfor %}
+{% if mode=='grade' %}
+<a href="/admin#personas">← Selección</a><h1>Pretest · {{p.alias}}</h1><p>Usa la rúbrica de 0 a 2. Confirma las omisiones antes de guardar.</p>
+<form method="post">{{token()}}{% for q in qs %}<section><small>{{q.skill}}</small><h3>{{q.prompt}}</h3><p>{{q.answer or 'Sin respuesta'}}</p>
+{% for n in range(3) %}<label><input type="radio" name="{{q.position}}" value="{{n}}" required {{'checked' if q.final_score==n}} {{'disabled' if n and not (q.answer or '').strip()}}>{{n}} puntos</label>{% endfor %}</section>{% endfor %}
+{% if not p.study_group %}<button>Guardar calificación</button>{% endif %}</form>
+{% elif mode=='admin' %}
+<div class="row"><h1>Panel del estudio</h1><a class="export" href="/export">↓ Exportar respuestas</a></div>
+<div class="grid">{% for title,value in [('Códigos registrados',people|length),('Aptos',people|selectattr('apt')|list|length),('No aptos',people|selectattr('state','equalto','No apto')|list|length),('Con grupo',people|selectattr('study_group')|list|length)] %}<section><small>{{title}}</small><strong>{{value}}</strong></section>{% endfor %}</div>
+<nav>{% for k,v in [('seleccion','01  Selección'),('estudio','02  Estudio'),('personas','Participantes')] %}<a class="{{'on' if k==tab}}" href="/admin?tab={{k}}">{{v}}</a>{% endfor %}</nav>
+{% if tab!='personas' %}<h2>{{'Selección previa' if tab=='seleccion' else 'Evaluaciones del estudio'}}</h2>
+<p>{{'Primero el perfil. Después, el pretest sirve como filtro y como medida inicial. Se requiere menos de 24/40.' if tab=='seleccion' else 'Solo para participantes aptos con grupo asignado. El cuestionario de guiado se limita al grupo SiGAD.'}}</p>
+<section>{% for x in exams if (x.stage in ['perfil','pretest'])==(tab=='seleccion') %}<div class="row"><b>{{'Perfil inicial' if x.stage=='perfil' else x.stage|capitalize}} {{x.form if x.form!='-'}}</b><span>{{x.total}} preguntas · {{x.done}} entregas · {{x.minutes}} min</span><small class="pill">{{'Abierto' if x.enabled else 'Cerrado'}}</small>
+

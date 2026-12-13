@@ -1,0 +1,8 @@
+<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SiGAD · Consulta previa</title><link rel="stylesheet" href="/static/base.css">
+<header><b class="logo"><i></i>SiGAD</b>Convocatoria · UNSA</header><main class="list"><small>ANTES DE RECIBIR TU CÓDIGO</small><h1>¿Puedo participar?</h1>
+<p>Consulta previa para estudiantes de pregrado de la UNSA. No necesitas identificarte. Tus respuestas se revisan en este dispositivo y no se envían al servidor.</p>
+<section><form id="check" autocomplete="off">
+{% for key,title,ok in [('curso','¿Has aprobado un curso de estadística aplicada?','No'),('proyecto','¿Has realizado un proyecto completo de análisis de datos?','No'),('asistencia','¿Puedes asistir a las dos jornadas completas?','Sí')] %}
+<fieldset><legend>{{loop.index}}. {{title}}</legend>
+{% for answer in ['Sí','No'] %}<label class="choice"><input type="radio" name="{{key}}" value="{{'ok' if answer==ok else 'otro'}}" required>{{answer}}</label>{% endfor %}</fieldset>{% endfor %}
+<button disabled id="checkButton">Consultar resultado</button><p role="status" id="result"></p></form></section><a href="/">Ya tengo mi código →</a></main><script src="/static/codes.js"></script></html>
