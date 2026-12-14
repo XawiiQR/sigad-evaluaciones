@@ -33,7 +33,7 @@
 {% elif mode=='results' %}
 <a href="/admin">← Panel del investigador</a>
 <div class="row"><h1>Alfabetización en datos</h1><a class="export" href="/admin/resultados?csv=1">Exportar notas confirmadas ↓</a></div>
-<p>Cada evaluación suma 40 puntos. El cambio se calcula solo cuando ambas notas están confirmadas. El CSV excluye PRUEBA.</p>
+<p>Cada evaluación suma 40 puntos. El cambio se calcula solo cuando ambas notas están confirmadas. El CSV excluye los ensayos.</p>
 <details><summary>Niveles provisionales · sin validación</summary>
 <p>Inicial 0–10 · Básico 11–20 · Intermedio 21–30 · Avanzado 31–40. Son rangos descriptivos de esta prueba. El cambio de puntuación por sí solo no demuestra un efecto del sistema.</p></details>
 {% for alias,person in people.items() %}
@@ -100,16 +100,16 @@
 <section>
 <h2>Ensayo del administrador</h2>
 <p>Abre el <a href="/pretest">pretest</a> y después el <a href="/postest">postest</a> en este navegador. Al final de cada uno escribe <strong>00000000</strong> con tu sesión de administrador abierta.</p>
-<p>El ensayo aparece como <a href="/admin/respuestas?alias=PRUEBA">PRUEBA</a> en la base de datos. Queda fuera de los 15 cupos, del contador de entregas y del CSV de resultados.</p>
-{% for person in people if person.alias=='PRUEBA' %}
-<p><strong>{{person.progress}}</strong></p>
+<p>El nuevo ensayo aparece como P0 en la base de datos. Queda fuera de los 15 cupos, del contador de entregas y del CSV de resultados.</p>
+{% for person in people if person.alias in ['P0','PRUEBA'] %}
+<p><a href="/admin/respuestas?alias={{person.alias}}">{{person.alias}}</a> · {{person.progress}}</p>
 <details><summary>Borrar datos del ensayo</summary>
 <form action="/admin/borrar-ensayo" method="post">{{token()}}
-<p>Se eliminarán de forma permanente las entregas, respuestas, notas y registros de PRUEBA. Se conservarán los demás participantes, las preguntas y los archivos CSV.</p>
+<p>Se eliminarán de forma permanente las entregas, respuestas, notas y registros de {{person.alias}}. Se conservarán los demás participantes, las preguntas y los archivos CSV.</p>
 <label><input type="checkbox" name="confirm" value="PRUEBA" required> Confirmo que quiero borrar el ensayo.</label>
-<button style="background:#a32626;color:white">Borrar solo PRUEBA</button>
+<button style="background:#a32626;color:white">Borrar solo {{person.alias}}</button>
 </form></details>
-{% else %}<p>Sin ensayos guardados.</p>{% endfor %}
+{% else %}<p><a class="export" href="/pretest?ensayo=P0">Probar como P0 · novato con 20 respuestas</a></p>{% endfor %}
 </section>
 {% elif mode=='admin' %}
 <div class="row"><h1>Panel del estudio</h1><a class="export" href="/export">↓ Exportar respuestas</a></div>
@@ -140,9 +140,9 @@
 {% elif mode=='closed' %}
 <section><h1>{{stage|capitalize}}</h1><p>Esta evaluación está cerrada. Espera a que el investigador la habilite.</p><a href="/">Volver al inicio</a></section>
 {% else %}
-<section id="intro"><small>{{e.stage|upper}} · 20 PREGUNTAS</small>{% include 'consent.html' %}
+<section id="intro">{% if sample %}<h2>P0 · Simulación de pretest A</h2><p>Revisa o cambia las 20 respuestas de ejemplo. Solo se guardarán al enviar.</p><label><input type="checkbox" id="agree"> Entiendo que este ensayo es ficticio.</label>{% else %}<small>{{e.stage|upper}} · 20 PREGUNTAS</small>{% include 'consent.html' %}
 <p>Tu borrador se conserva en esta pestaña. Al final ingresarás tu DNI para enviar las respuestas.</p>
-<label><input type="checkbox" id="agree"> He leído la información y acepto participar voluntariamente.</label>
+<label><input type="checkbox" id="agree"> He leído la información y acepto participar voluntariamente.</label>{% endif %}
 <div class="row"><a href="/">Salir</a><button id="begin" disabled>Comenzar →</button></div></section>
 <div id="activity" hidden>
 <small>{{'DIAGNÓSTICO INICIAL' if e.stage in ['perfil','pretest'] else 'ESTUDIO'}}</small><h1>{{e.stage|capitalize}} {{e.form if e.form!='-'}}</h1>
@@ -156,9 +156,9 @@
 {% for q in qs %}
 {% if loop.index0%4==0 %}<h2 class="phase">{{ ['Problema','Plan','Datos','Análisis','Conclusión'][loop.index0//4] }}</h2>{% endif %}
 <section class="question"><label><span class="num">{{q.position}}</span>{{q.prompt}}
-<textarea name="answer" maxlength="5000" rows="3" placeholder="Tu respuesta"></textarea></label></section>{% endfor %}
+<textarea name="answer" maxlength="5000" rows="3" placeholder="Tu respuesta">{{sample[loop.index0] if sample else ""}}</textarea></label></section>{% endfor %}
 <section class="finish"><small>ENTREGA</small><h2>Ingresa tu DNI</h2><p id="summary"></p>
-<label>Número de DNI<input name="dni" type="password" inputmode="numeric" pattern="[0-9]{8}" autocomplete="off" maxlength="8" placeholder="8 dígitos" required></label><small>Al entregar el pretest te registras automáticamente. Usa el mismo DNI en el postest. No lo escribas en tus respuestas.</small>
+{% if sample %}<p>P0 · DNI ficticio 00000000</p><input type="hidden" name="dni" value="00000000">{% else %}<label>Número de DNI<input name="dni" type="password" inputmode="numeric" pattern="[0-9]{8}" autocomplete="off" maxlength="8" placeholder="8 dígitos" required></label><small>Al entregar el pretest te registras automáticamente. Usa el mismo DNI en el postest. No lo escribas en tus respuestas.</small>{% endif %}
 <p id="status" role="status"></p><button name="finish">Enviar evaluación</button></section></form></div>
 <section hidden id="done"><h1>Entrega confirmada</h1><p>Tus respuestas del {{e.stage}} se guardaron correctamente.</p><a href="/">Volver al inicio</a></section>
 <script src="/static/formulario.js?v=5"></script>

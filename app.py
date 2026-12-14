@@ -79,7 +79,7 @@ def admin():
         return render_template("portal.html",mode="login")
     with database() as d:
         exams=d.execute("""select e.*, (select count(*) from sigad.questions q where q.evaluation_id=e.id) as total,
-        (select count(*) from sigad.sessions s where s.evaluation_id=e.id and s.participant_id not in (select id from sigad.participants where alias='PRUEBA') and submitted_at is not null) as done
+        (select count(*) from sigad.sessions s where s.evaluation_id=e.id and s.participant_id not in (select id from sigad.participants where alias in ('P0','PRUEBA')) and submitted_at is not null) as done
         from sigad.evaluations e order by array_position(array['perfil','pretest','postest','transferencia','guiado'],stage),form""").fetchall()
         people=d.execute("""select id,alias,study_group,test_order,active,consent_at,dni_hash is not null as linked,
           (select string_agg(s.evaluation_id||case when s.submitted_at is null then ' · en curso' else ' ✓' end, ' / ' order by started_at)
@@ -121,7 +121,7 @@ def clear_trial():
     with database() as d:
         d.execute("select pg_advisory_xact_lock(88142, 173)")
         trial = d.execute("""select id from sigad.participants
-            where alias='PRUEBA' and dni_hash=%s for update""", (trial_digest(),)).fetchone()
+            where alias in ('P0','PRUEBA') and dni_hash=%s for update""", (trial_digest(),)).fetchone()
         if not trial:
             flash("No hay un ensayo pendiente para esta clave.")
             return redirect("/admin")
@@ -132,7 +132,7 @@ def clear_trial():
             where r.session_id=s.id and s.participant_id=%s""", args)
         d.execute("delete from sigad.sessions where participant_id=%s", args)
         d.execute("delete from sigad.events where participant_id=%s", args)
-        d.execute("delete from sigad.participants where id=%s and alias='PRUEBA'", args)
+        d.execute("delete from sigad.participants where id=%s and alias in ('P0','PRUEBA')", args)
     flash("Ensayo eliminado. Puedes volver a probar con 00000000.")
     return redirect("/admin")
 
@@ -235,7 +235,7 @@ def export():
         from sigad.sessions s join sigad.participants p on p.id=s.participant_id
         join sigad.questions q on q.evaluation_id=s.evaluation_id
         left join sigad.responses r on r.session_id=s.id and r.question_id=q.id
-        left join sigad.scores c on c.response_id=r.id where p.alias<>'PRUEBA' and s.stage in ('pretest','postest') order by 1,2,3"""):
+        left join sigad.scores c on c.response_id=r.id where p.alias not in ('P0','PRUEBA') and s.stage in ('pretest','postest') order by 1,2,3"""):
             writer.writerow(["'"+v if isinstance(v,str) and v.lstrip().startswith(("=","+","-","@")) else v for v in row.values()])
     return Response("\ufeff"+out.getvalue(),mimetype="text/csv",headers={"Content-Disposition":"attachment; filename=sigad.csv"})
 
@@ -290,7 +290,7 @@ def results():
         writer=csv.writer(out)
         writer.writerow(["Alias","Etapa","Forma","Total /40","Nivel provisional",*PHASES,"Cambio post-pre"])
         for alias,person in people.items():
-            if alias=="PRUEBA": continue
+            if alias in ("P0","PRUEBA"): continue
             pre=person.get("pretest",{}).get("score")
             for stage in ("pretest","postest"):
                 entry=person.get(stage)
@@ -375,6 +375,9 @@ def grade(alias):
 @limits.limit("30 per minute",methods=["POST"])
 def assessment():
     stage=request.path[1:]
+    demo=request.args.get("ensayo")=="P0"
+    if demo and (not session.get("admin") or stage!="pretest" or request.args.get("orden","AB")!="AB"):
+        abort(403)
     seq=request.args.get("orden","AB").upper()
     if seq not in ("AB","BA"):abort(400)
     variant=seq[int(stage=="postest")]
@@ -387,9 +390,18 @@ def assessment():
         qs=d.execute("select id,position,prompt from sigad.questions where evaluation_id=%s order by position",(eid,)).fetchall()
         if len(qs)!=20:abort(409)
         version=hashlib.sha256(str([(str(q["id"]),q["prompt"]) for q in qs]).encode()).hexdigest()
+        if demo:
+            version="P0-"+version
         if request.method=="GET":
             data=d.execute("select name,csv_text from sigad.datasets where id=%s",(e["dataset_id"],)).fetchone()
-            return render_template("portal.html",mode="exam",qs=qs,e=e,version=version,data=data,
+            sample=None
+            if demo:
+                from pruebas_ab import material
+                _,csv_a,prompts=material("A")
+                if not data or data["csv_text"].splitlines()!=csv_a.splitlines() or [q["prompt"] for q in qs]!=prompts:
+                    abort(409,"El ensayo requiere la forma A original.")
+                sample=["¿En qué zona se usa más la bicicleta, en el Norte o en el Sur? Quiero saber dónde hacen más viajes.","Cada fila son los viajes de una zona en un día. Son de junio.","Temperatura, viajes y fecha.","No hay datos del 2024. Yo preguntaría cuántos viajes hubo en junio.","Me quedaría con zona y viajes. No creo que necesite la temperatura.","Vi un espacio vacío y un 180 que me parece muy alto. Quitaría ambos para que no cambien el promedio.","Sí usaría 1 y 2 porque así es más fácil sacar un promedio en Excel.","Sacaría un promedio por zona y pondría dos barras para ver cuál es más alta.","100, 104, 108, 112, 116, 180","Pondría el promedio de los otros días para completar el espacio.","Había 14 filas y quedarían 13.","Subiría el promedio del Norte y tal vez se acercaría al del Sur.","Un histograma para ver qué cantidades se repiten más.","Conté 6 datos en el Norte y 7 en el Sur. En el Norte hay uno de 180 que se aleja del resto.","Sur 16 viajes","Solo guardaría las medianas porque con eso ya puedo comparar.","Esta semana la mediana fue mayor en el Sur, con 126 viajes.","El Sur tiene 126 y el Norte 110. Al Norte le falta un dato.","Solo tenemos una semana. En vacaciones la gente podría usar menos las bicicletas y el resultado del año podría ser distinto.","Creo que en el Sur hay más viajes porque debe vivir más gente."]
+            return render_template("portal.html",mode="exam",qs=qs,e=e,version=version,data=data,sample=sample,
                 rows=parse_table(data["csv_text"]) if data else [])
         if request.form.get("version")!=version:
             return {"error":"La prueba cambió. Consulta al investigador antes de recargar."},409
@@ -400,6 +412,7 @@ def assessment():
         number=request.form.get("dni","").strip()
         if not dni_local.valid(number):
             return {"error":"Escribe los ocho dígitos de tu DNI."},400
+        if demo and number!="00000000": abort(400)
         trial = number == "00000000"
         if trial and not session.get("admin"):
             return {"error":"Este número está reservado para ensayos del administrador."},403
@@ -408,10 +421,12 @@ def assessment():
         d.execute("select pg_advisory_xact_lock(88142, 173)")
         person=d.execute("select id,test_order,active from sigad.participants where dni_hash=%s for update",(digest,)).fetchone()
         if trial and not person and stage=="pretest":
+            if d.execute("select 1 from sigad.participants where alias in ('P0','PRUEBA')").fetchone():
+                return {"error":"Ya existe un ensayo. Revísalo en el administrador."},409
             person=d.execute("""insert into sigad.participants(alias,code_hash)
-                values ('PRUEBA',%s) returning id,test_order,active""",(secrets.token_bytes(32),)).fetchone()
+                values ('P0',%s) returning id,test_order,active""",(secrets.token_bytes(32),)).fetchone()
         elif not person and stage=="pretest":
-            if d.execute("select count(*) n from sigad.participants where dni_hash is not null and alias<>'PRUEBA'").fetchone()["n"]>=15:
+            if d.execute("select count(*) n from sigad.participants where dni_hash is not null and alias not in ('P0','PRUEBA')").fetchone()["n"]>=15:
                 return {"error":"Se alcanzó el cupo de 15 registros. Consulta al investigador."},409
             person=d.execute("""select id,test_order,active from sigad.participants p
                 where active and dni_hash is null and consent_at is null and study_group is null
