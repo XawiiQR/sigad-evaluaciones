@@ -2,6 +2,9 @@ const $=s=>document.querySelector(s),form=$('#work'),pages=[...form.querySelecto
 const key='sigad-'+form.elements.version.value, statusBox=$('#status');
 let start=Date.now(),sending=false;
 function show(){
+ document.querySelectorAll('[data-prev]').forEach(el=>{
+  el.textContent=boxes[Number(el.dataset.prev)-1].value.trim()||'Aún no respondiste esta pregunta.';
+ });
  const n=boxes.filter(b=>b.value.trim()).length;
  $('#count').textContent=n+' de '+boxes.length;
  $('#progress').value=n;
@@ -31,7 +34,7 @@ form.onsubmit=async e=>{
  if(!form.elements.dni.value.trim()){statusBox.textContent='Ingresa tu DNI para entregar.';return}
  if(blank&&!confirm('Hay '+blank+' preguntas en blanco. ¿Enviar de todos modos?'))return;
  sending=true;form.elements.finish.disabled=true;statusBox.textContent='Guardando en la base de datos…';
- const data=new FormData(form);data.set('consent','v5');data.set('elapsed',Math.floor((Date.now()-start)/1000));
+ const data=new FormData(form);data.set('consent','v6');data.set('elapsed',Math.floor((Date.now()-start)/1000));
  try{
  const res=await fetch(location.href,{method:'POST',body:data});
  const result=await res.json().catch(()=>({}));

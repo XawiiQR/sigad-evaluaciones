@@ -65,12 +65,13 @@
 <p>Medianas de {{ref.variable}} en {{ref.unidad}} · {{ref.medianas}}. Diferencia {{ref.diferencia}}. Registros válidos {{ref.validos}}. Extremo alto {{ref.extremo}}.</p>
 <pre style="overflow:auto">{{p.csv_text}}</pre></details>
 {% else %}<p>El instrumento cambió. Revisa los criterios manualmente.</p>{% endif %}
+{% if can_ai %}<h3>Evaluación pendiente</h3><p>Al abrir esta vista no se envían datos. Solicita las sugerencias aquí y luego revisa cada nota.</p>{% endif %}
 {% if can_ai and configured %}
-<form method="post">{{token()}}<input type="hidden" name="sid" value="{{p.sid}}">
-<p>OpenAI recibirá las respuestas abiertas que requieran revisión, preguntas, criterios y datos del ejercicio. La consulta puede generar un costo.</p>
+<form id="solicitar-ia" method="post">{{token()}}<input type="hidden" name="sid" value="{{p.sid}}">
+<p>Groq recibirá las respuestas abiertas que requieran revisión, preguntas, criterios y datos del ejercicio. La consulta puede generar un costo.</p>
 <label><input style="display:inline;width:auto" type="checkbox" required name="checked" value="yes"> Revisé las respuestas y no contienen datos personales.</label>
-<button name="action" value="ai">Calificar con IA</button></form>
-{% elif can_ai %}<p>Para activar la IA configura OPENAI_API_KEY en Render. Puedes calificar manualmente.</p>
+<button name="action" value="ai">Calificar con IA · Groq</button></form>
+{% elif can_ai %}<p id="solicitar-ia">Para activar la IA configura GROQ_API_KEY en Render. Puedes calificar manualmente.</p>
 {% elif not p.consent %}<p>Solo revisión manual por la versión del consentimiento de esta entrega.</p>{% endif %}
 {% if locked %}<p>Pretest cerrado porque el grupo ya está asignado.</p>{% endif %}
 </section>
@@ -79,6 +80,7 @@
 {% if ref %}<p><b>Criterio para 2 puntos</b> · {{rules[loop.index0]}}</p>{% endif %}
 <p class="answer">{{q.answer or 'Sin respuesta'}}</p>
 {% if q.suggested_score is not none %}<p><b>Sugerencia {{q.suggested_score}}/2</b> · {{q.model_version}}</p><p>{{q.rationale}}</p>{% endif %}
+{% if q.suggested_score is none and q.final_score is none %}<small>Sin calificar{% if can_ai %} · <a href="#solicitar-ia">Ir a la evaluación con IA</a>{% endif %}</small>{% endif %}
 <div class="row">{% for n in range(3) %}<label><input style="width:auto;display:inline" type="radio" name="{{q.position}}" value="{{n}}" required {{'checked' if q.selected==n}} {{'disabled' if locked or (n and not (q.answer or '').strip())}}> {{n}} puntos</label>{% endfor %}</div></section>{% endfor %}
 {% if not locked %}<section><label><input style="width:auto;display:inline" type="checkbox" required name="confirm" value="yes"> Revisé las 20 puntuaciones y confirmo las notas finales.</label> <button>Guardar calificación</button></section>{% endif %}</form>
 {% elif mode=='review' %}
@@ -155,11 +157,12 @@
 <input type="hidden" name="version" value="{{version}}">
 {% for q in qs %}
 {% if loop.index0%4==0 %}<h2 class="phase">{{ ['Problema','Plan','Datos','Análisis','Conclusión'][loop.index0//4] }}</h2>{% endif %}
+{% if q.position in [17,18] and q.prompt.startswith(('Retoma','¿Qué datos respaldan')) %}<section>Tu respuesta a la pregunta {{1 if q.position==17 else 17}}<p data-prev="{{1 if q.position==17 else 17}}" style="white-space:pre-wrap;overflow-wrap:anywhere"></p></section>{% endif %}
 <section class="question"><label><span class="num">{{q.position}}</span>{{q.prompt}}
 <textarea name="answer" maxlength="5000" rows="3" placeholder="Tu respuesta">{{sample[loop.index0] if sample else ""}}</textarea></label></section>{% endfor %}
 <section class="finish"><small>ENTREGA</small><h2>Ingresa tu DNI</h2><p id="summary"></p>
 {% if sample %}<p>P0 · DNI ficticio 00000000</p><input type="hidden" name="dni" value="00000000">{% else %}<label>Número de DNI<input name="dni" type="password" inputmode="numeric" pattern="[0-9]{8}" autocomplete="off" maxlength="8" placeholder="8 dígitos" required></label><small>Al entregar el pretest te registras automáticamente. Usa el mismo DNI en el postest. No lo escribas en tus respuestas.</small>{% endif %}
 <p id="status" role="status"></p><button name="finish">Enviar evaluación</button></section></form></div>
 <section hidden id="done"><h1>Entrega confirmada</h1><p>Tus respuestas del {{e.stage}} se guardaron correctamente.</p><a href="/">Volver al inicio</a></section>
-<script src="/static/formulario.js?v=5"></script>
-{% endif %}</main>{% endif %}<script src="/static/codes.js"></script></html>
+<script src="/static/formulario.js?v=6"></script>
+{% endif %}</main>{% endif %}<script src="/static/codes.js?v=6"></script></html>

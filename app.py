@@ -45,6 +45,7 @@ def admin_password():
     config=dotenv_values(Path(__file__).with_name(".env"),interpolate=False,encoding="utf-8-sig")
     return config.get("ADMIN_PASSWORD") or ""
 import dni_local
+from pruebas_ab import actualizar_forma
 
 def database():
     return psycopg.connect(os.environ["DATABASE_URL"],sslmode="require",connect_timeout=8,
@@ -203,6 +204,7 @@ def review_form(form):
     with database() as d:
         qs=d.execute("select position,prompt from sigad.questions where evaluation_id=%s order by position",("pre_"+form,)).fetchall()
         data=d.execute("select csv_text from sigad.datasets join sigad.evaluations e on e.dataset_id=datasets.id where e.id=%s",("pre_"+form,)).fetchone()
+    actualizar_forma(qs,form.upper())
     return render_template("portal.html",mode="review",qs=qs,form=form,rows=parse_table(data["csv_text"]) if data else [])
 
 @app.get("/admin/respuestas")
@@ -216,7 +218,10 @@ def records():
           from sigad.participants p left join sigad.sessions s on s.participant_id=p.id and s.stage=%s
           left join sigad.responses r on r.session_id=s.id
           group by p.alias,s.evaluation_id,s.submitted_at order by p.alias""",(stage,)).fetchall()
-        answers=d.execute("""select q.position,q.prompt,q.skill,r.answer,r.saved_at,c.final_score
+        answers=d.execute("""select q.position,coalesce((select v.details->'preguntas'->>(q.position-1) from sigad.events v
+            where v.participant_id=s.participant_id and v.event_type in
+            ('consentimiento_v6_'||s.stage,'ensayo_v6_'||s.stage)
+            order by v.occurred_at desc limit 1),q.prompt) as prompt,q.skill,r.answer,r.saved_at,c.final_score
           from sigad.participants p join sigad.sessions s on s.participant_id=p.id
           join sigad.questions q on q.evaluation_id=s.evaluation_id
           left join sigad.responses r on r.session_id=s.id and r.question_id=q.id
@@ -231,7 +236,10 @@ def export():
     writer=csv.writer(out)
     writer.writerow(["Código","Prueba","Posición","Habilidad","Respuesta","Entrega","Nota final"])
     with database() as d:
-        for row in d.execute("""select p.alias,s.evaluation_id,q.position,q.skill,r.answer,s.submitted_at,c.final_score
+        for row in d.execute("""select p.alias,s.evaluation_id,q.position,q.skill,coalesce((select v.details->'preguntas'->>(q.position-1) from sigad.events v
+            where v.participant_id=s.participant_id and v.event_type in
+            ('consentimiento_v6_'||s.stage,'ensayo_v6_'||s.stage)
+            order by v.occurred_at desc limit 1),q.prompt) as prompt,r.answer,s.submitted_at,c.final_score
         from sigad.sessions s join sigad.participants p on p.id=s.participant_id
         join sigad.questions q on q.evaluation_id=s.evaluation_id
         left join sigad.responses r on r.session_id=s.id and r.question_id=q.id
@@ -266,7 +274,7 @@ def classify(p,r):
     else: state="Calificado"
     return dict(state=state,apt=bool(p["active"]),assignable=state=="Calificado",tested=r.get("tested"),total=r.get("total") if r.get("graded")==20 else None)
 
-from evaluador import PHASES, RULES, VERSION, ReviewError, reference, suggest, summary
+from evaluador import PHASES, criteria, groq_key, VERSION, ReviewError, reference, suggest, summary
 
 
 @app.get("/admin/resultados")
@@ -316,14 +324,18 @@ def grade(alias):
             join sigad.evaluations e on e.id=s.evaluation_id
             left join sigad.datasets t on t.id=e.dataset_id
             where p.alias=%s and s.stage=%s and s.submitted_at is not null""",
-            ("consentimiento_v5_"+stage,alias,stage)).fetchone()
+            ("consentimiento_v6_"+stage,alias,stage)).fetchone()
         if not p: abort(404)
-        qs=d.execute("""select q.position,q.prompt,q.skill,r.id,r.answer,c.final_score,
+        qs=d.execute("""select q.position,coalesce((select v.details->'preguntas'->>(q.position-1) from sigad.events v
+            where v.participant_id=s.participant_id and v.event_type in
+            ('consentimiento_v6_'||s.stage,'ensayo_v6_'||s.stage)
+            order by v.occurred_at desc limit 1),q.prompt) as prompt,q.skill,r.id,r.answer,c.final_score,
           c.suggested_score,c.rationale,c.model_version,c.reviewed_at
           from sigad.sessions s join sigad.questions q on q.evaluation_id=s.evaluation_id
           left join sigad.responses r on r.session_id=s.id and r.question_id=q.id
           left join sigad.scores c on c.response_id=r.id
           where s.id=%s order by q.position""",(p["sid"],)).fetchall()
+    if p["alias"] in ("P0","PRUEBA"): p["consent"]=True
     if len(qs)!=20 or any(not q["id"] for q in qs):
         abort(409,"Se necesitan las 20 respuestas guardadas.")
     ref=reference(p["form"],p["csv_text"],qs)
@@ -354,7 +366,7 @@ def grade(alias):
                     saved=d.execute("""insert into sigad.scores
                         (response_id,suggested_score,rationale,model_version,rubric_version)
                         values(%s,%s,%s,%s,%s) on conflict(response_id) do nothing""",
-                        (q["id"],n,reason,model,VERSION))
+                        (q["id"],n,reason,model,VERSION if qs[16]["prompt"].startswith("Retoma") else "PPDAC-AB-1.0-Groq"))
                     if saved.rowcount!=1: abort(409)
                 else:
                     d.execute("""insert into sigad.scores(response_id,final_score,reviewed_at)
@@ -366,7 +378,7 @@ def grade(alias):
         q["selected"]=q["final_score"] if q["final_score"] is not None else (
             q["suggested_score"] if (q["answer"] or "").strip() else 0)
     return render_template("portal.html",mode="grade",qs=qs,p=p,stage=stage,ref=ref,
-        rules=RULES,locked=locked,can_ai=can_ai,configured=bool(os.getenv("OPENAI_API_KEY","").strip()),
+        rules=criteria(qs),locked=locked,can_ai=can_ai,configured=bool(groq_key()),
         proposal=summary([q["suggested_score"] for q in qs]),final=summary([q["final_score"] for q in qs]))
 
 
@@ -389,6 +401,7 @@ def assessment():
             return render_template("portal.html",mode="closed",stage=stage)
         qs=d.execute("select id,position,prompt from sigad.questions where evaluation_id=%s order by position",(eid,)).fetchall()
         if len(qs)!=20:abort(409)
+        actualizar_forma(qs,e["form"])
         version=hashlib.sha256(str([(str(q["id"]),q["prompt"]) for q in qs]).encode()).hexdigest()
         if demo:
             version="P0-"+version
@@ -405,7 +418,7 @@ def assessment():
                 rows=parse_table(data["csv_text"]) if data else [])
         if request.form.get("version")!=version:
             return {"error":"La prueba cambió. Consulta al investigador antes de recargar."},409
-        if request.form.get("consent")!="v5":abort(400)
+        if request.form.get("consent")!="v6":abort(400)
         answers=request.form.getlist("answer")
         if len(answers)!=20 or any(len(a)>5000 for a in answers) or not any(a.strip() for a in answers):
             return {"error":"Revisa tus respuestas antes de entregar."},400
@@ -451,7 +464,9 @@ def assessment():
         if person["test_order"] and person["test_order"]!=seq:
             return {"error":"El enlace no corresponde a la secuencia asignada. Conserva la pestaña y consulta al investigador."},409
         d.execute("update sigad.participants set dni_hash=%s,consent_at=coalesce(consent_at,now()),test_order=%s where id=%s",(digest,seq,pid))
-        d.execute("insert into sigad.events(participant_id,event_type) values(%s,%s)",(pid,'consentimiento_v5_'+stage))
+        d.execute("""insert into sigad.events(participant_id,event_type,details) values(%s,%s,%s)""",
+            (pid,('ensayo_v6_' if trial else 'consentimiento_v6_')+stage,
+             Jsonb({"preguntas":[q["prompt"] for q in qs]})))
         sid=d.execute("""insert into sigad.sessions(participant_id,evaluation_id,stage,started_at,submitted_at)
             values(%s,%s,%s,now()-(%s * interval '1 second'),now()) returning id""",
             (pid,eid,stage,min(86400,max(0,request.form.get("elapsed",0,type=int))))).fetchone()["id"]

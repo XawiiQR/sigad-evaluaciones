@@ -1,6 +1,6 @@
 """Dos formas paralelas propuestas para revisión antes de su aplicación."""
 
-def material(form):
+def material(form, legacy=False):
     if form=="A":
         name,v,u,x,y,base="Bicicletas públicas","viajes","viajes","Norte","Sur",100
     else:
@@ -14,7 +14,7 @@ def material(form):
             data+=f"2026-06-{i:02},{zone},{'' if n is None else base+n},{18+i}\n"
     low,high=(110,126) if form=="A" else (212,234)
     goal=f"Comparar el valor diario típico de {v} entre {x} y {y} del 1 al 7 de junio de 2026."
-    return name,data,[
+    items=[
     f"{name}. Formula una pregunta de comparación entre zonas que puedas responder con el CSV. Indica qué quieres conocer.",
     "¿Qué representa una fila? Indica el periodo y las zonas que cubre el archivo.",
     f"Para estudiar la relación entre temperatura y {v} por zona durante todo el periodo, escribe los nombres de las tres columnas necesarias.",
@@ -36,6 +36,23 @@ def material(form):
     "¿Qué limitación concreta de estos registros impide extender la conclusión a todo el año? Explica su efecto.",
     f"Reescribe con prudencia esta afirmación: «Estar en {y} causa que {v} siempre sea mayor». Usa el resultado de las medianas y delimita el periodo."
     ]
+
+    if not legacy:
+        items[0]=f"{name}. Formula una pregunta que compare el valor diario típico de {v} entre {x} y {y} durante la semana del CSV. Indica qué quieres averiguar."
+        items[16]=f"Retoma tu pregunta 1 y respóndela en una frase que compare ambas zonas durante el periodo observado. Si tu pregunta no se puede responder, usa esta pregunta de referencia: ¿en qué zona fue mayor la mediana diaria de {v} del 1 al 7 de junio de 2026?"
+        items[17]="¿Qué datos respaldan tu conclusión de la pregunta 17? Justifica la comparación con las medianas de ambas zonas y explica si las dos tienen la misma cobertura usando los días con datos válidos."
+        items[18]="¿Qué limitación de estos registros afecta tu conclusión? Explica por qué importa al extenderla a todo el año."
+        items[19]=f"Alguien afirma que la zona por sí sola hace que {v} siempre sea mayor. Reescribe la afirmación usando las medianas observadas, sin asegurar causalidad y delimitando el periodo."
+    return name,data,items
+
+
+def actualizar_forma(qs,form):
+    if form not in ("A","B"):
+        return
+    if [q["prompt"] for q in qs]==material(form,legacy=True)[2]:
+        for q,prompt in zip(qs,material(form)[2]):
+            q["prompt"]=prompt
+
 
 if __name__=="__main__":
     from app import database

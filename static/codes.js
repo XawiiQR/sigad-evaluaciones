@@ -40,3 +40,9 @@ buttons.forEach(b=>b.onclick=async()=>{
  catch{b.textContent='Permite copiar en el navegador'}
 });
 })();
+
+document.querySelector('form#solicitar-ia')?.addEventListener('submit', event=>{
+ const button=event.currentTarget.querySelector('button');
+ button.textContent='Consultando a Groq…';
+ button.style.pointerEvents='none';
+});

@@ -26,6 +26,19 @@ class GradingTests(unittest.TestCase):
             qs[0]["prompt"] = "Otro"
             self.assertIsNone(ev.reference(form,data,qs))
 
+    def test_legacy(self):
+        from pruebas_ab import actualizar_forma
+        for form in ("A","B"):
+            data,qs,ref=self.instrument(form)
+            for q,prompt in zip(qs,ev.material(form,legacy=True)[2]):
+                q["prompt"]=prompt
+            self.assertEqual(ev.reference(form,data,qs),ref)
+            self.assertEqual(ev.criteria(qs),ev.RULES)
+            actualizar_forma(qs,form)
+            self.assertIn("pregunta 1",qs[16]["prompt"])
+            self.assertIn("pregunta 17",qs[17]["prompt"])
+            self.assertNotEqual(ev.criteria(qs),ev.RULES)
+
     def test_ranges(self):
         self.assertIsNone(ev.summary([2]*19+[None]))
         for total in range(41):
@@ -35,7 +48,7 @@ class GradingTests(unittest.TestCase):
             expected = "Inicial" if total<=10 else "Básico" if total<=20 else "Intermedio" if total<=30 else "Avanzado"
             self.assertEqual(result["level"],expected)
 
-    @patch.dict(os.environ,OPENAI_API_KEY="mock")
+    @patch.dict(os.environ,GROQ_API_KEY="mock")
     @patch("evaluador.query_model")
     def test_validation(self,query):
         self.qs[0]["answer"]=" "
