@@ -26,15 +26,61 @@
 {% if mode=='records' %}
 <a href="/admin">← Panel del investigador</a><div class="row"><h1>Respuestas guardadas</h1><a class="export" href="/export">Descargar ambas pruebas ↓</a></div>
 <nav>{% for key in ['pretest','postest'] %}<a class="{{'on' if key==stage}}" href="{{url_for('records',stage=key,alias=alias)}}">{{key|capitalize}}</a>{% endfor %}</nav>
-{% if alias %}<h2>{{alias}} · {{stage|capitalize}}</h2><a href="{{url_for('records',stage=stage)}}">Todos los participantes</a>
+{% if alias %}<h2>{{alias}} · {{stage|capitalize}}</h2><a href="{{url_for('records',stage=stage)}}">Todos los participantes</a> · <a href="{{url_for('grade',alias=alias,stage=stage)}}">Calificar o revisar</a>
 {% for q in answers %}<section><small>{{q.skill}} · {{q.position}} / 20</small><h3>{{q.prompt}}</h3><p class="answer">{{q.answer or 'Sin respuesta'}}</p>
 {% if q.saved_at %}<small>Guardado {{q.saved_at.strftime('%d/%m/%Y %H:%M %Z')}}</small>{% endif %}</section>{% else %}<section>Sin intento registrado.</section>{% endfor %}
 {% else %}<section>{% for person in people %}<div class="row"><b>{{person.alias}}</b><span>{{'Entregada' if person.submitted_at else 'En curso' if person.evaluation_id else 'Sin iniciar'}}</span><span>{{person.saved}} / 20 guardadas</span><a href="{{url_for('records',stage=stage,alias=person.alias)}}">Ver respuestas →</a></div>{% endfor %}</section>{% endif %}
+{% elif mode=='results' %}
+<a href="/admin">← Panel del investigador</a>
+<div class="row"><h1>Alfabetización en datos</h1><a class="export" href="/admin/resultados?csv=1">Exportar notas confirmadas ↓</a></div>
+<p>Cada evaluación suma 40 puntos. El cambio se calcula solo cuando ambas notas están confirmadas. El CSV excluye PRUEBA.</p>
+<details><summary>Niveles provisionales · sin validación</summary>
+<p>Inicial 0–10 · Básico 11–20 · Intermedio 21–30 · Avanzado 31–40. Son rangos descriptivos de esta prueba. El cambio de puntuación por sí solo no demuestra un efecto del sistema.</p></details>
+{% for alias,person in people.items() %}
+<section style="margin:16px 0">
+<div class="row"><h2>{{alias}}</h2>
+{% set before=person.get('pretest',{}).get('score') %}{% set after=person.get('postest',{}).get('score') %}
+{% if before and after %}<b>Cambio {{'%+d'|format(after.total-before.total)}} puntos</b>{% endif %}</div>
+<div class="split">{% for stage in ['pretest','postest'] %}{% set entry=person.get(stage) %}
+<div><h3>{{stage|capitalize}}</h3>
+{% if entry %}{% if entry.score %}<strong>{{entry.score.total}}/40</strong><p>{{entry.score.level}} · {{entry.score.total*2.5}} %</p>
+{% else %}<p>Pendiente de confirmación</p>{% endif %}
+<a href="{{url_for('grade',alias=alias,stage=stage)}}">Calificar o revisar →</a>
+{% else %}Sin entrega{% endif %}</div>{% endfor %}</div>
+{% if before or after %}
+<details><summary>Desempeño por etapa PPDAC · sobre 8</summary>
+<table><thead><tr><th>Etapa</th><th>Pretest</th><th>Postest</th></tr></thead>
+{% for phase in phases %}<tr style="text-align:center"><td>{{phase}}</td>
+<td>{{before.phases[loop.index0] if before else '—'}}</td><td>{{after.phases[loop.index0] if after else '—'}}</td></tr>{% endfor %}</table></details>
+{% endif %}</section>
+{% else %}<section>Cuando se entregue el primer pretest, aparecerá aquí para calificarlo.</section>{% endfor %}
 {% elif mode=='grade' %}
-<a href="/admin#personas">← Selección</a><h1>Pretest · {{p.alias}}</h1><p>Usa la rúbrica de 0 a 2. Confirma las omisiones antes de guardar.</p>
-<form method="post">{{token()}}{% for q in qs %}<section><small>{{q.skill}}</small><h3>{{q.prompt}}</h3><p>{{q.answer or 'Sin respuesta'}}</p>
-{% for n in range(3) %}<label><input type="radio" name="{{q.position}}" value="{{n}}" required {{'checked' if q.final_score==n}} {{'disabled' if n and not (q.answer or '').strip()}}>{{n}} puntos</label>{% endfor %}</section>{% endfor %}
-{% if not p.study_group %}<button>Guardar calificación</button>{% endif %}</form>
+<a href="/admin/resultados">← Comparar resultados</a><h1>{{stage|capitalize}} · {{p.alias}} · Forma {{p.form}}</h1>
+<section>
+{% if final %}<strong>{{final.total}}/40 · {{final.level}}</strong>Nota confirmada · nivel provisional
+{% elif proposal %}<strong>{{proposal.total}}/40 · {{proposal.level}}</strong>Sugerencia pendiente de revisión · nivel provisional
+{% endif %}
+<p>0 sin evidencia correcta · 1 evidencia parcial · 2 criterio completo. Una respuesta vacía vale 0.</p>
+{% if ref %}<details><summary>Consultar cálculos y CSV</summary>
+<p>Medianas de {{ref.variable}} en {{ref.unidad}} · {{ref.medianas}}. Diferencia {{ref.diferencia}}. Registros válidos {{ref.validos}}. Extremo alto {{ref.extremo}}.</p>
+<pre style="overflow:auto">{{p.csv_text}}</pre></details>
+{% else %}<p>El instrumento cambió. Revisa los criterios manualmente.</p>{% endif %}
+{% if can_ai and configured %}
+<form method="post">{{token()}}<input type="hidden" name="sid" value="{{p.sid}}">
+<p>OpenAI recibirá las respuestas abiertas que requieran revisión, preguntas, criterios y datos del ejercicio. La consulta puede generar un costo.</p>
+<label><input style="display:inline;width:auto" type="checkbox" required name="checked" value="yes"> Revisé las respuestas y no contienen datos personales.</label>
+<button name="action" value="ai">Calificar con IA</button></form>
+{% elif can_ai %}<p>Para activar la IA configura OPENAI_API_KEY en Render. Puedes calificar manualmente.</p>
+{% elif not p.consent %}<p>Solo revisión manual por la versión del consentimiento de esta entrega.</p>{% endif %}
+{% if locked %}<p>Pretest cerrado porque el grupo ya está asignado.</p>{% endif %}
+</section>
+<form method="post">{{token()}}<input type="hidden" name="sid" value="{{p.sid}}">
+{% for q in qs %}<section style="margin:14px 0"><small>{{q.skill}} · {{q.position}} / 20</small><h3>{{q.prompt}}</h3>
+{% if ref %}<p><b>Criterio para 2 puntos</b> · {{rules[loop.index0]}}</p>{% endif %}
+<p class="answer">{{q.answer or 'Sin respuesta'}}</p>
+{% if q.suggested_score is not none %}<p><b>Sugerencia {{q.suggested_score}}/2</b> · {{q.model_version}}</p><p>{{q.rationale}}</p>{% endif %}
+<div class="row">{% for n in range(3) %}<label><input style="width:auto;display:inline" type="radio" name="{{q.position}}" value="{{n}}" required {{'checked' if q.selected==n}} {{'disabled' if locked or (n and not (q.answer or '').strip())}}> {{n}} puntos</label>{% endfor %}</div></section>{% endfor %}
+{% if not locked %}<section><label><input style="width:auto;display:inline" type="checkbox" required name="confirm" value="yes"> Revisé las 20 puntuaciones y confirmo las notas finales.</label> <button>Guardar calificación</button></section>{% endif %}</form>
 {% elif mode=='review' %}
 <a href="/admin">← Volver</a><h1>Forma {{form|upper}} · Vista previa</h1>
 <section class="scroll"><table>{% for row in rows %}<tr>{% for cell in row %}<td>{{cell or '—'}}</td>{% endfor %}</tr>{% endfor %}</table></section>
@@ -49,7 +95,7 @@
 <section class="row"><div><small>{{'ABIERTO' if opened==2 else 'PARCIAL' if opened else 'CERRADO'}}</small><h2>{{stage|capitalize}}</h2></div>
 <span>20 preguntas · 30 min previstos</span><a href="/admin/respuestas?stage={{stage}}">Ver respuestas · {{pair|sum(attribute='done')}} entregas</a>
 <form action="/stage/{{stage}}" method="post">{{token()}}<button name="enabled" value="{{0 if opened else 1}}">{{'Cerrar' if opened else 'Abrir'}} {{stage}}</button></form></section>
-{% endfor %}<nav><a href="/admin/respuestas">Base de datos</a><a href="/vista/a">Ver forma A</a><a href="/vista/b">Ver forma B</a><a href="/admin?tab=personas#documentos">Participantes</a></nav>
+{% endfor %}<nav><a href="/admin/resultados">Calificar y comparar resultados</a><a href="/admin/respuestas">Base de datos</a><a href="/vista/a">Ver forma A</a><a href="/vista/b">Ver forma B</a><a href="/admin?tab=personas#documentos">Participantes</a></nav>
 {% for message in get_flashed_messages() %}<p role="status">{{message}}</p>{% endfor %}
 <section>
 <h2>Ensayo del administrador</h2>
@@ -115,5 +161,5 @@
 <label>Número de DNI<input name="dni" type="password" inputmode="numeric" pattern="[0-9]{8}" autocomplete="off" maxlength="8" placeholder="8 dígitos" required></label><small>Al entregar el pretest te registras automáticamente. Usa el mismo DNI en el postest. No lo escribas en tus respuestas.</small>
 <p id="status" role="status"></p><button name="finish">Enviar evaluación</button></section></form></div>
 <section hidden id="done"><h1>Entrega confirmada</h1><p>Tus respuestas del {{e.stage}} se guardaron correctamente.</p><a href="/">Volver al inicio</a></section>
-<script src="/static/formulario.js?v=4"></script>
+<script src="/static/formulario.js?v=5"></script>
 {% endif %}</main>{% endif %}<script src="/static/codes.js"></script></html>

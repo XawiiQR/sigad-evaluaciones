@@ -266,34 +266,109 @@ def classify(p,r):
     else: state="Calificado"
     return dict(state=state,apt=bool(p["active"]),assignable=state=="Calificado",tested=r.get("tested"),total=r.get("total") if r.get("graded")==20 else None)
 
+from evaluador import PHASES, RULES, VERSION, ReviewError, reference, suggest, summary
+
+
+@app.get("/admin/resultados")
+@researcher
+def results():
+    with database() as d:
+        rows=d.execute("""select p.alias,s.stage,s.evaluation_id,
+          array_agg(c.final_score order by q.position) as notas
+          from sigad.participants p join sigad.sessions s on s.participant_id=p.id
+          join sigad.questions q on q.evaluation_id=s.evaluation_id
+          left join sigad.responses r on r.question_id=q.id and r.session_id=s.id
+          left join sigad.scores c on c.response_id=r.id
+          where s.submitted_at is not null and s.stage in ('pretest','postest')
+          group by p.alias,s.stage,s.evaluation_id order by p.alias""").fetchall()
+    people={}
+    for row in rows:
+        person=people.setdefault(row["alias"],{})
+        person[row["stage"]]=dict(exam=row["evaluation_id"],score=summary(row["notas"]))
+    if request.args.get("csv")=="1":
+        out=io.StringIO()
+        writer=csv.writer(out)
+        writer.writerow(["Alias","Etapa","Forma","Total /40","Nivel provisional",*PHASES,"Cambio post-pre"])
+        for alias,person in people.items():
+            if alias=="PRUEBA": continue
+            pre=person.get("pretest",{}).get("score")
+            for stage in ("pretest","postest"):
+                entry=person.get(stage)
+                if not entry or not entry["score"]: continue
+                score=entry["score"]
+                delta=score["total"]-pre["total"] if pre and stage=="postest" else ""
+                writer.writerow([alias,stage,entry["exam"],score["total"],score["level"],*score["phases"],delta])
+        return Response("\ufeff"+out.getvalue(),mimetype="text/csv",
+                        headers={"Content-Disposition":"attachment; filename=resultados-sigad.csv"})
+    return render_template("portal.html",mode="results",people=people,phases=PHASES)
+
+
 @app.route("/calificar/<alias>",methods=["GET","POST"])
 @researcher
 def grade(alias):
+    stage=request.args.get("stage","pretest")
+    if stage not in ("pretest","postest"): abort(404)
     with database() as d:
-        p=d.execute("select * from sigad.participants where alias=%s for update",(alias,)).fetchone()
+        p=d.execute("""select p.id,p.alias,p.study_group,s.id as sid,e.form,t.csv_text,
+            exists(select 1 from sigad.events v where v.participant_id=p.id
+            and v.event_type=%s) as consent
+            from sigad.participants p join sigad.sessions s on s.participant_id=p.id
+            join sigad.evaluations e on e.id=s.evaluation_id
+            left join sigad.datasets t on t.id=e.dataset_id
+            where p.alias=%s and s.stage=%s and s.submitted_at is not null""",
+            ("consentimiento_v5_"+stage,alias,stage)).fetchone()
         if not p: abort(404)
-        qs=d.execute("""select q.position,q.prompt,q.skill,r.id,r.answer,c.final_score
+        qs=d.execute("""select q.position,q.prompt,q.skill,r.id,r.answer,c.final_score,
+          c.suggested_score,c.rationale,c.model_version,c.reviewed_at
           from sigad.sessions s join sigad.questions q on q.evaluation_id=s.evaluation_id
           left join sigad.responses r on r.session_id=s.id and r.question_id=q.id
           left join sigad.scores c on c.response_id=r.id
-          where s.participant_id=%s and s.stage='pretest' and s.submitted_at is not null order by q.position""",(p["id"],)).fetchall()
-        if len(qs)!=20: abort(409,"Se requiere un pretest entregado de 20 preguntas.")
-        if request.method=="POST":
-            if p["study_group"]: abort(409,"Grupo ya asignado.")
-            for q in qs:
-                val=request.form.get(str(q["position"]),type=int)
-                if val not in (0,1,2):abort(400)
-                if not q["id"]:
-                    if val:abort(400)
-                    q["id"]=d.execute("""insert into sigad.responses(session_id,evaluation_id,question_id,answer)
-                      select s.id,s.evaluation_id,q.id,to_jsonb(''::text) from sigad.sessions s join sigad.questions q on q.evaluation_id=s.evaluation_id
-                      where s.participant_id=%s and s.stage='pretest' and q.position=%s returning id""",(p["id"],q["position"])).fetchone()["id"]
-                if not (q["answer"] or "").strip() and val:abort(400)
-                d.execute("""insert into sigad.scores(response_id,final_score,reviewed_at) values(%s,%s,now())
-                on conflict(response_id) do update set final_score=excluded.final_score,reviewed_at=now()""",(q["id"],val))
-            flash("Pretest calificado. Revisa el estado antes de asignar grupo.")
-            return redirect("/admin#personas")
-    return render_template("portal.html",mode="grade",qs=qs,p=p)
+          where s.id=%s order by q.position""",(p["sid"],)).fetchall()
+    if len(qs)!=20 or any(not q["id"] for q in qs):
+        abort(409,"Se necesitan las 20 respuestas guardadas.")
+    ref=reference(p["form"],p["csv_text"],qs)
+    locked=bool(p["study_group"] and stage=="pretest")
+    pending=all(q["final_score"] is None and q["suggested_score"] is None for q in qs)
+    can_ai=bool(ref and pending and p["consent"] and not locked)
+    if request.method=="POST":
+        if locked or request.form.get("sid")!=str(p["sid"]): abort(409)
+        ai=request.form.get("action")=="ai"
+        if ai:
+            if not can_ai or request.form.get("checked")!="yes": abort(409)
+            try:
+                suggestions=suggest(qs,ref,p["csv_text"])
+            except ReviewError as exc:
+                flash(str(exc))
+                return redirect(request.url)
+        else:
+            grades=[request.form.get(str(q["position"]),type=int) for q in qs]
+            if request.form.get("confirm")!="yes" or any(
+                v not in (0,1,2) or (v and not (q["answer"] or "").strip())
+                for v,q in zip(grades,qs)): abort(400)
+        with database() as d:
+            current=d.execute("select study_group from sigad.participants where id=%s for update",(p["id"],)).fetchone()
+            if not current or (stage=="pretest" and current["study_group"]): abort(409)
+            for index,q in enumerate(qs):
+                if ai:
+                    n,reason,model=suggestions[q["position"]]
+                    saved=d.execute("""insert into sigad.scores
+                        (response_id,suggested_score,rationale,model_version,rubric_version)
+                        values(%s,%s,%s,%s,%s) on conflict(response_id) do nothing""",
+                        (q["id"],n,reason,model,VERSION))
+                    if saved.rowcount!=1: abort(409)
+                else:
+                    d.execute("""insert into sigad.scores(response_id,final_score,reviewed_at)
+                        values(%s,%s,now()) on conflict(response_id) do update
+                        set final_score=excluded.final_score,reviewed_at=now()""",(q["id"],grades[index]))
+        flash("Sugerencias listas para revisar." if ai else "Calificación confirmada.")
+        return redirect(url_for("grade",alias=alias,stage=stage) if ai else url_for("results"))
+    for q in qs:
+        q["selected"]=q["final_score"] if q["final_score"] is not None else (
+            q["suggested_score"] if (q["answer"] or "").strip() else 0)
+    return render_template("portal.html",mode="grade",qs=qs,p=p,stage=stage,ref=ref,
+        rules=RULES,locked=locked,can_ai=can_ai,configured=bool(os.getenv("OPENAI_API_KEY","").strip()),
+        proposal=summary([q["suggested_score"] for q in qs]),final=summary([q["final_score"] for q in qs]))
+
 
 @app.route("/pretest",methods=["GET","POST"])
 @app.route("/postest",methods=["GET","POST"])
@@ -318,7 +393,7 @@ def assessment():
                 rows=parse_table(data["csv_text"]) if data else [])
         if request.form.get("version")!=version:
             return {"error":"La prueba cambió. Consulta al investigador antes de recargar."},409
-        if request.form.get("consent")!="v4":abort(400)
+        if request.form.get("consent")!="v5":abort(400)
         answers=request.form.getlist("answer")
         if len(answers)!=20 or any(len(a)>5000 for a in answers) or not any(a.strip() for a in answers):
             return {"error":"Revisa tus respuestas antes de entregar."},400
@@ -361,7 +436,7 @@ def assessment():
         if person["test_order"] and person["test_order"]!=seq:
             return {"error":"El enlace no corresponde a la secuencia asignada. Conserva la pestaña y consulta al investigador."},409
         d.execute("update sigad.participants set dni_hash=%s,consent_at=coalesce(consent_at,now()),test_order=%s where id=%s",(digest,seq,pid))
-        d.execute("insert into sigad.events(participant_id,event_type) values(%s,'consentimiento_v4')",(pid,))
+        d.execute("insert into sigad.events(participant_id,event_type) values(%s,%s)",(pid,'consentimiento_v5_'+stage))
         sid=d.execute("""insert into sigad.sessions(participant_id,evaluation_id,stage,started_at,submitted_at)
             values(%s,%s,%s,now()-(%s * interval '1 second'),now()) returning id""",
             (pid,eid,stage,min(86400,max(0,request.form.get("elapsed",0,type=int))))).fetchone()["id"]

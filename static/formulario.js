@@ -31,7 +31,7 @@ form.onsubmit=async e=>{
  if(!form.elements.dni.value.trim()){statusBox.textContent='Ingresa tu DNI para entregar.';return}
  if(blank&&!confirm('Hay '+blank+' preguntas en blanco. ¿Enviar de todos modos?'))return;
  sending=true;form.elements.finish.disabled=true;statusBox.textContent='Guardando en la base de datos…';
- const data=new FormData(form);data.set('consent','v4');data.set('elapsed',Math.floor((Date.now()-start)/1000));
+ const data=new FormData(form);data.set('consent','v5');data.set('elapsed',Math.floor((Date.now()-start)/1000));
  try{
  const res=await fetch(location.href,{method:'POST',body:data});
  const result=await res.json().catch(()=>({}));

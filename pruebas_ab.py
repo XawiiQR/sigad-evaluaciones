@@ -1,5 +1,4 @@
 """Dos formas paralelas propuestas para revisión antes de su aplicación."""
-from app import database
 
 def material(form):
     if form=="A":
@@ -39,6 +38,7 @@ def material(form):
     ]
 
 if __name__=="__main__":
+    from app import database
     with database() as d:
         for form in "AB":
             name,data,items=material(form)

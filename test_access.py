@@ -19,7 +19,7 @@ def check():
                 html=c.get(path).text
                 assert html.count('name="answer"')==20 and html.index('name="dni"')>html.rindex('name="answer"')
                 data={k:re.search('name="'+k+'"[^>]*value="([^"]+)',html)[1] for k in ('csrf_token','version')}
-                data.update(answer=[stage+str(i) for i in range(20)],consent='v4',dni='BAD')
+                data.update(answer=[stage+str(i) for i in range(20)],consent='v5',dni='BAD')
                 assert c.post(path,data=data).status_code==400
                 data['dni']=number
                 if stage=='postest':
